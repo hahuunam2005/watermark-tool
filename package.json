@@ -1,0 +1,22 @@
+{
+  "name": "watermark-tool",
+  "version": "1.0.0",
+  "description": "Batch watermark tool",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder"
+  },
+  "devDependencies": {
+    "electron": "^28.0.0",
+    "electron-builder": "^24.13.3",
+    "electron-updater": "^6.8.3"
+  },
+  "build": {
+    "appId": "com.watermark.tool",
+    "productName": "WatermarkTool",
+    "win": {
+      "target": "nsis"
+    }
+  }
+}

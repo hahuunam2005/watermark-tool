@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<title>ĐÓNG DẤU LOGO</title>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+
+<style>
+
+body{
+margin:0;
+font-family:Arial;
+background:#1e1e1e;
+color:white;
+display:flex;
+height:100vh;
+}
+
+.sidebar{
+width:340px;
+background:#2b2b2b;
+padding:25px;
+box-sizing:border-box;
+overflow:auto;
+}
+
+.main{
+flex:1;
+display:flex;
+flex-direction:row;
+}
+
+.preview{
+flex:1;
+display:flex;
+justify-content:center;
+align-items:center;
+border-right:1px solid #444;
+padding:20px;
+box-sizing:border-box;
+}
+
+canvas{
+border:1px solid #555;
+max-width:100%;
+max-height:100%;
+object-fit:contain;
+}
+
+.grid{
+width:260px;
+overflow:auto;
+display:grid;
+grid-template-columns:repeat(2,120px);
+gap:8px;
+padding:10px;
+background:#202020;
+}
+
+.grid img{
+width:100%;
+cursor:pointer;
+border-radius:4px;
+}
+
+button,input,select{
+width:95%;
+margin-top:8px;
+padding:8px;
+background:#444;
+border:none;
+color:white;
+}
+
+progress{
+width:100%;
+margin-top:10px;
+}
+
+</style>
+</head>
+
+<body>
+
+<div class="sidebar">
+
+<h3>ĐÓNG DẤU LOGO</h3>
+
+<label>Chọn logo</label>
+<input type="file" id="logoInput">
+
+<label>Kích thước logo</label>
+<input type="range" id="scale" min="0" max="1" step="0.05" value="0.5">
+
+<label>Opacity</label>
+<input type="range" id="opacity" min="0.1" max="1" step="0.05" value="1">
+
+<label>Preset mạng xã hội</label>
+<select id="socialPreset">
+<option value="none">Không crop</option>
+<option value="tiktok">TikTok 9:16</option>
+<option value="instagram">Instagram 1:1</option>
+<option value="insta45">Instagram 4:5</option>
+<option value="facebook">Facebook 16:9</option>
+</select>
+
+<label>Vị trí logo</label>
+<select id="position">
+<option value="tl">Góc trên trái</option>
+<option value="tr">Góc trên phải</option>
+<option value="bl">Góc dưới trái</option>
+<option value="br">Góc dưới phải</option>
+<option value="top">Giữa cạnh trên</option>
+<option value="bottom">Giữa cạnh dưới</option>
+<option value="center">Chính giữa</option>
+</select>
+
+<hr>
+
+<button onclick="addLogo()">Thêm Logo</button>
+
+<hr>
+
+<button onclick="exportZIP()">Xuất ZIP</button>
+
+<progress id="progress" value="0" max="100"></progress>
+
+<hr>
+
+<label>Chọn ảnh hoặc thư mục</label>
+<input type="file" id="folderInput" multiple webkitdirectory>
+
+<p id="count">0 ảnh</p>
+
+</div>
+
+<div class="main">
+
+<div class="preview">
+<canvas id="canvas"></canvas>
+</div>
+
+<div class="grid" id="grid"></div>
+
+</div>
+
+<script>
+
+let CANVAS_W = 720
+let CANVAS_H = 720
+
+const canvas = document.getElementById("canvas")
+const ctx = canvas.getContext("2d")
+
+ctx.imageSmoothingEnabled = false
+
+canvas.width = CANVAS_W
+canvas.height = CANVAS_H
+
+function resizeCanvas(){
+
+let preview = document.querySelector(".preview")
+
+let maxW = preview.clientWidth - 40
+let maxH = preview.clientHeight - 40
+
+let ratio = Math.min(maxW/CANVAS_W, maxH/CANVAS_H)
+
+canvas.style.width = CANVAS_W * ratio + "px"
+canvas.style.height = CANVAS_H * ratio + "px"
+
+}
+
+window.addEventListener("resize", resizeCanvas)
+resizeCanvas()
+
+let images=[]
+let currentBitmap=null
+let cachedCrop=null
+
+let logo=new Image()
+
+let scale=0.5
+let opacity=1
+let position="br"
+let cropRatio=null
+
+let watermarks=[]
+
+document.getElementById("scale").oninput=e=>{
+scale=e.target.value
+draw()
+}
+
+document.getElementById("opacity").oninput=e=>{
+opacity=e.target.value
+draw()
+}
+
+document.getElementById("position").onchange=e=>{
+position=e.target.value
+draw()
+}
+
+document.getElementById("logoInput").onchange=e=>{
+logo.src=URL.createObjectURL(e.target.files[0])
+}
+
+document.getElementById("socialPreset").onchange=e=>{
+
+let v=e.target.value
+
+if(v==="tiktok") cropRatio=9/16
+else if(v==="instagram") cropRatio=1
+else if(v==="insta45") cropRatio=4/5
+else if(v==="facebook") cropRatio=16/9
+else cropRatio=null
+
+updateCrop()
+
+}
+
+function addLogo(){
+watermarks.push({type:"logo"})
+draw()
+}
+
+function getPosition(imgW,imgH,objW,objH){
+
+let pad=20
+
+if(position==="tl") return {x:pad,y:pad}
+if(position==="tr") return {x:imgW-objW-pad,y:pad}
+if(position==="bl") return {x:pad,y:imgH-objH-pad}
+if(position==="br") return {x:imgW-objW-pad,y:imgH-objH-pad}
+if(position==="top") return {x:(imgW-objW)/2,y:pad}
+if(position==="bottom") return {x:(imgW-objW)/2,y:imgH-objH-pad}
+if(position==="center") return {x:(imgW-objW)/2,y:(imgH-objH)/2}
+
+}
+
+function cropBitmap(bitmap){
+
+if(!cropRatio) return bitmap
+
+let w=bitmap.width
+let h=bitmap.height
+
+let targetW=w
+let targetH=w/cropRatio
+
+if(targetH>h){
+targetH=h
+targetW=h*cropRatio
+}
+
+let sx=(w-targetW)/2
+let sy=(h-targetH)/2
+
+let c=document.createElement("canvas")
+let cx=c.getContext("2d")
+
+cx.imageSmoothingEnabled = false
+
+c.width=targetW
+c.height=targetH
+
+cx.drawImage(bitmap,sx,sy,targetW,targetH,0,0,targetW,targetH)
+
+return c
+
+}
+
+function updateCrop(){
+
+if(!currentBitmap) return
+
+cachedCrop=cropBitmap(currentBitmap)
+
+draw()
+
+}
+
+function fitCanvas(source){
+
+let ratio=Math.min(
+CANVAS_W/source.width,
+CANVAS_H/source.height
+)
+
+let w=source.width*ratio
+let h=source.height*ratio
+
+let x=(CANVAS_W-w)/2
+let y=(CANVAS_H-h)/2
+
+return {x,y,w,h}
+
+}
+
+function draw(){
+
+ctx.clearRect(0,0,CANVAS_W,CANVAS_H)
+
+if(!cachedCrop) return
+
+let fit=fitCanvas(cachedCrop)
+
+ctx.drawImage(
+cachedCrop,
+fit.x,
+fit.y,
+fit.w,
+fit.h
+)
+
+watermarks.forEach(w=>{
+
+if(w.type==="logo" && logo.width){
+
+let ratio = fit.w / logo.width
+
+let wsize = logo.width * ratio * scale
+let hsize = logo.height * ratio * scale
+
+let pos=getPosition(fit.w,fit.h,wsize,hsize)
+
+ctx.globalAlpha=opacity
+
+ctx.drawImage(
+logo,
+fit.x+pos.x,
+fit.y+pos.y,
+wsize,
+hsize
+)
+
+ctx.globalAlpha=1
+
+}
+
+})
+
+}
+
+async function preview(file){
+
+currentBitmap = await createImageBitmap(file)
+
+CANVAS_W = currentBitmap.width
+CANVAS_H = currentBitmap.height
+
+canvas.width = CANVAS_W
+canvas.height = CANVAS_H
+
+updateCrop()
+resizeCanvas()
+
+}
+
+function loadGrid(){
+
+const grid=document.getElementById("grid")
+
+grid.innerHTML=""
+
+images.slice(0,200).forEach(file=>{
+
+let img=document.createElement("img")
+
+img.src=URL.createObjectURL(file)
+
+img.onclick=()=>preview(file)
+
+grid.appendChild(img)
+
+})
+
+}
+
+document.getElementById("folderInput").addEventListener("change",e=>{
+
+images=[...e.target.files].filter(f=>f.type.startsWith("image"))
+
+document.getElementById("count").innerText=images.length+" ảnh"
+
+loadGrid()
+
+})
+
+async function processImage(file){
+
+let bitmap=await createImageBitmap(file)
+
+let cropped=cropBitmap(bitmap)
+
+let c=document.createElement("canvas")
+let cx=c.getContext("2d")
+
+cx.imageSmoothingEnabled = false
+
+c.width=cropped.width
+c.height=cropped.height
+
+cx.drawImage(cropped,0,0)
+
+watermarks.forEach(w=>{
+
+if(w.type==="logo" && logo.width){
+
+let ratio = c.width / logo.width
+
+let wsize = logo.width * ratio * scale
+let hsize = logo.height * ratio * scale
+
+let pos=getPosition(c.width,c.height,wsize,hsize)
+
+cx.globalAlpha=opacity
+cx.drawImage(logo,pos.x,pos.y,wsize,hsize)
+cx.globalAlpha=1
+
+}
+
+})
+
+return new Promise(res=>{
+c.toBlob(blob=>{
+res({name:file.name,blob})
+},"image/png")
+})
+
+}
+
+async function exportZIP(){
+
+const zip=new JSZip()
+
+let done=0
+const batch=12
+
+for(let i=0;i<images.length;i+=batch){
+
+const slice=images.slice(i,i+batch)
+
+const results=await Promise.all(slice.map(processImage))
+
+results.forEach(r=>{
+zip.file(r.name,r.blob)
+})
+
+done+=slice.length
+
+document.getElementById("progress").value=(done/images.length)*100
+
+}
+
+zip.generateAsync({type:"blob"}).then(content=>{
+
+const link=document.createElement("a")
+
+link.href=URL.createObjectURL(content)
+
+link.download="watermark_images.zip"
+
+link.click()
+
+})
+
+}
+
+</script>
+
+</body>
+</html>
+```
